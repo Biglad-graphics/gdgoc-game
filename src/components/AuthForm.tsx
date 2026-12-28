@@ -1,12 +1,10 @@
 "use client";
 
 import { useState } from "react";
-import { useRouter } from "next/navigation";
 import Link from "next/link";
 import { createClient } from "@/lib/supabase/client";
 
 export default function AuthForm({ mode }: { mode: "login" | "signup" }) {
-  const router = useRouter();
   const [displayName, setDisplayName] = useState("");
   const [email, setEmail] = useState("");
   const [password, setPassword] = useState("");
@@ -36,28 +34,26 @@ export default function AuthForm({ mode }: { mode: "login" | "signup" }) {
           setInfo("Account created. Check your email to confirm, then log in.");
           return;
         }
+        // Ensure a profile row exists (also created by a DB trigger on signup).
+        // Fire-and-forget: don't block entering the game on this write.
+        if (data.user) {
+          void supabase.from("profiles").upsert(
+            {
+              id: data.user.id,
+              display_name: displayName.trim() || email.split("@")[0],
+            },
+            { onConflict: "id", ignoreDuplicates: true },
+          );
+        }
       } else {
         const { error } = await supabase.auth.signInWithPassword({ email, password });
         if (error) throw error;
       }
-      // Ensure a profile row exists (also created by a DB trigger on signup).
-      const {
-        data: { user },
-      } = await supabase.auth.getUser();
-      if (user) {
-        await supabase.from("profiles").upsert(
-          {
-            id: user.id,
-            display_name:
-              displayName.trim() ||
-              (user.user_metadata?.display_name as string | undefined) ||
-              email.split("@")[0],
-          },
-          { onConflict: "id", ignoreDuplicates: true },
-        );
-      }
-      router.push("/dashboard");
-      router.refresh();
+      // Full navigation so the freshly set auth cookies are sent with the
+      // dashboard request (client-side routing can race cookie writes and
+      // bounce back to /login).
+      window.location.assign("/dashboard");
+      return;
     } catch (err) {
       setError(err instanceof Error ? err.message : "Something went wrong.");
     } finally {

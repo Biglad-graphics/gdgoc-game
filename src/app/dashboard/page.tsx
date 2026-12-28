@@ -17,24 +17,21 @@ export default async function DashboardPage() {
   } = await supabase.auth.getUser();
   if (!user) redirect("/login");
 
-  const { data: profile } = await supabase
-    .from("profiles")
-    .select("display_name")
-    .eq("id", user.id)
-    .single();
+  const monthKey = monthKeyLagos();
+  const [{ data: profile }, { data: myResults }] = await Promise.all([
+    supabase.from("profiles").select("display_name").eq("id", user.id).single(),
+    supabase
+      .from("results")
+      .select("*")
+      .eq("user_id", user.id)
+      .eq("month_key", monthKey)
+      .order("created_at", { ascending: false }),
+  ]);
   const displayName =
     profile?.display_name ??
     (user.user_metadata?.display_name as string | undefined) ??
     user.email?.split("@")[0] ??
     "Player";
-
-  const monthKey = monthKeyLagos();
-  const { data: myResults } = await supabase
-    .from("results")
-    .select("*")
-    .eq("user_id", user.id)
-    .eq("month_key", monthKey)
-    .order("created_at", { ascending: false });
   const rows = myResults ?? [];
   const totalPoints = rows.reduce((s, r) => s + r.points, 0);
   const wins = rows.filter((r) => r.is_winner).length;

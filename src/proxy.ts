@@ -20,9 +20,10 @@ export async function proxy(request: NextRequest) {
       },
     },
   });
-  const {
-    data: { user },
-  } = await supabase.auth.getUser();
+  // getClaims verifies the JWT locally (cached JWKS) instead of a network
+  // round-trip on every protected page load; pages still call getUser().
+  const { data: claimsData } = await supabase.auth.getClaims();
+  const user = claimsData?.claims ?? null;
   const protectedPath = ["/dashboard", "/room", "/leaderboard"].some((p) =>
     request.nextUrl.pathname.startsWith(p),
   );
