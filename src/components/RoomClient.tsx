@@ -142,6 +142,12 @@ export default function RoomClient({ code }: { code: string }) {
     };
   }, [code, load]);
 
+  // Clear stale error banners when the game moves to a new phase/round.
+  const phaseKey = room ? `${room.phase}-${room.current_round}` : "";
+  useEffect(() => {
+    setError(null);
+  }, [phaseKey]);
+
   // Timer tick + auto-reveal when time expires (server verifies the clock).
   useEffect(() => {
     if (!room || room.phase !== "round_active" || !round) return;
