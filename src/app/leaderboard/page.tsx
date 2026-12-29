@@ -3,7 +3,7 @@ import { redirect } from "next/navigation";
 import { createClient } from "@/lib/supabase/server";
 import { isSupabaseConfigured } from "@/lib/supabase/config";
 import SetupNotice from "@/components/SetupNotice";
-import { monthKeyLagos, monthLabel } from "@/lib/game";
+import { GAME_INFO, GAME_TYPES, monthKeyLagos, monthLabel, type GameType } from "@/lib/game";
 
 export const dynamic = "force-dynamic";
 
@@ -14,6 +14,7 @@ type Row = {
   correct_count: number;
   fastest_ms: number | null;
   is_winner: boolean;
+  game_type?: string | null;
 };
 
 export default async function LeaderboardPage({
@@ -38,22 +39,37 @@ export default async function LeaderboardPage({
     new Set([currentMonth, ...((monthRows ?? []).map((r) => r.month_key as string))]),
   ).sort().reverse();
 
-  const { data } = await supabase
+  let { data, error } = (await supabase
     .from("results")
-    .select("user_id, display_name, points, correct_count, fastest_ms, is_winner")
-    .eq("month_key", selected);
+    .select("user_id, display_name, points, correct_count, fastest_ms, is_winner, game_type")
+    .eq("month_key", selected)) as { data: Row[] | null; error: unknown };
+  if (error) {
+    // Pre-migration schema has no game_type column yet.
+    ({ data } = (await supabase
+      .from("results")
+      .select("user_id, display_name, points, correct_count, fastest_ms, is_winner")
+      .eq("month_key", selected)) as { data: Row[] | null });
+  }
   const results = (data ?? []) as Row[];
 
   const byUser = new Map<
     string,
-    { name: string; points: number; wins: number; matches: number; correct: number; fastest: number | null }
+    {
+      name: string; points: number; wins: number; matches: number; correct: number;
+      fastest: number | null; byGame: Partial<Record<GameType, number>>;
+    }
   >();
   for (const r of results) {
     const cur =
       byUser.get(r.user_id) ??
-      { name: r.display_name, points: 0, wins: 0, matches: 0, correct: 0, fastest: null };
+      { name: r.display_name, points: 0, wins: 0, matches: 0, correct: 0, fastest: null, byGame: {} };
     cur.name = r.display_name;
     cur.points += r.points;
+    const gt: GameType =
+      r.game_type && (GAME_TYPES as string[]).includes(r.game_type)
+        ? (r.game_type as GameType)
+        : "logo_clash";
+    cur.byGame[gt] = (cur.byGame[gt] ?? 0) + r.points;
     cur.wins += r.is_winner ? 1 : 0;
     cur.matches += 1;
     cur.correct += r.correct_count;
@@ -80,7 +96,8 @@ export default async function LeaderboardPage({
       <span className="pill red">Monthly Leaderboard</span>
       <h2 style={{ marginTop: 10 }}>{monthLabel(selected)}</h2>
       <p className="muted">
-        Points accumulate from every match. The month flips at midnight Africa/Lagos time.
+        Points from every weekly game accumulate here. The month flips at midnight
+        Africa/Lagos time and a fresh board starts — past months stay viewable.
         {isCompletedMonth
           ? " This month is complete — the champion is crowned below."
           : " This month is still running — the leader below is on top for now."}
@@ -110,6 +127,7 @@ export default async function LeaderboardPage({
               — {champion.points} points, {champion.wins} wins in {champion.matches} matches
             </div>
           )}
+          <div className="table-wrap">
           <table className="board">
             <thead>
               <tr>
@@ -130,6 +148,33 @@ export default async function LeaderboardPage({
               ))}
             </tbody>
           </table>
+          </div>
+
+          <h3 style={{ marginTop: 24 }}>Points by game</h3>
+          <div className="table-wrap">
+            <table className="board">
+              <thead>
+                <tr>
+                  <th>Player</th>
+                  {GAME_TYPES.map((gt) => (
+                    <th key={gt}>{GAME_INFO[gt].name}</th>
+                  ))}
+                  <th>Total</th>
+                </tr>
+              </thead>
+              <tbody>
+                {standings.map((s) => (
+                  <tr key={s.userId} style={s.userId === user.id ? { fontWeight: 800 } : undefined}>
+                    <td>{s.name}{s.userId === user.id ? " (you)" : ""}</td>
+                    {GAME_TYPES.map((gt) => (
+                      <td key={gt} className="mono">{s.byGame[gt] ?? 0}</td>
+                    ))}
+                    <td className="mono">{s.points}</td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          </div>
         </>
       )}
     </section>

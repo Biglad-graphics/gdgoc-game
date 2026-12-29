@@ -51,8 +51,9 @@ export default function DashboardClient({ displayName }: { displayName: string }
         <span className="pill yellow">Player</span>
         <h2 style={{ marginTop: 10 }}>Ready, {displayName}?</h2>
         <p className="muted">
-          Host a room and share the code, or join a room your host created. Everyone sees
-          the same blurred logo, everyone picks, fastest correct answer scores most.
+          Host a room and share the code, or join a room your host created. New rooms play
+          this week's game. Everyone gets the same question, everyone picks, fastest
+          correct answer scores most.
         </p>
         {error && <div className="error">{error}</div>}
         <div className="row">

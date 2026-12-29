@@ -4,9 +4,19 @@ import { useCallback, useEffect, useRef, useState } from "react";
 import Link from "next/link";
 import { createClient } from "@/lib/supabase/client";
 import { logoUrl } from "@/lib/logos";
-import type { Answer, Room, RoomPlayer, Round } from "@/lib/game";
+import {
+  GAME_INFO,
+  isGameType,
+  type Answer,
+  type GameType,
+  type Room,
+  type RoomPlayer,
+  type Round,
+} from "@/lib/game";
 
 const ROUND_COLUMNS =
+  "id, room_id, match_id, round_number, game_type, prompt, image_slugs, logo_slug, correct_answer, hint, category, options, started_at, ends_at, duration_ms, status";
+const ROUND_COLUMNS_LEGACY =
   "id, room_id, match_id, round_number, logo_slug, correct_answer, hint, category, options, started_at, ends_at, duration_ms, status";
 
 async function gameAction(body: Record<string, unknown>) {
@@ -30,6 +40,7 @@ export default function RoomClient({ code }: { code: string }) {
   const [busy, setBusy] = useState(false);
   const [now, setNow] = useState(Date.now());
   const [copied, setCopied] = useState(false);
+  const [roundsPerMatch, setRoundsPerMatch] = useState(10);
   const finalizeSentFor = useRef<string | null>(null);
 
   const load = useCallback(async () => {
@@ -51,17 +62,36 @@ export default function RoomClient({ code }: { code: string }) {
       .eq("room_id", roomData.id)
       .order("joined_at", { ascending: true });
 
+    // Rounds-per-match (for the final-round button label). Falls back to 10
+    // if game_settings does not exist yet (migration not run).
+    supabase
+      .from("game_settings")
+      .select("rounds_per_match")
+      .eq("id", 1)
+      .single()
+      .then(({ data }) => {
+        if (data?.rounds_per_match) setRoundsPerMatch(data.rounds_per_match);
+      });
+
     if (roomData.match_id && roomData.current_round > 0) {
-      const [{ data: playerData }, { data: roundData }] = await Promise.all([
-        playersPromise,
+      const roundQuery = (columns: string) =>
         supabase
           .from("rounds")
-          .select(ROUND_COLUMNS)
+          .select(columns)
           .eq("room_id", roomData.id)
           .eq("match_id", roomData.match_id)
           .eq("round_number", roomData.current_round)
-          .single(),
+          .single();
+      const [{ data: playerData }, roundResult] = await Promise.all([
+        playersPromise,
+        roundQuery(ROUND_COLUMNS),
       ]);
+      // eslint-disable-next-line @typescript-eslint/no-explicit-any
+      let roundData: any = roundResult.data;
+      if (roundResult.error) {
+        // Pre-migration schema: retry without the new columns.
+        roundData = (await roundQuery(ROUND_COLUMNS_LEGACY)).data as typeof roundData;
+      }
       setPlayers((playerData as RoomPlayer[]) ?? []);
       setRound((roundData as Round) ?? null);
       if (roundData) {
@@ -155,9 +185,21 @@ export default function RoomClient({ code }: { code: string }) {
   const isHost = room.host_id === userId;
   const alive = players.filter((p) => p.alive);
   const myAnswer = answers.find((a) => a.user_id === userId);
-  const standings = [...players].sort(
-    (a, b) => Number(b.alive) - Number(a.alive) || b.points - a.points,
+  const gameType: GameType = isGameType(room.game_type)
+    ? room.game_type
+    : isGameType(round?.game_type)
+      ? round.game_type
+      : "logo_clash";
+  const game = GAME_INFO[gameType];
+  const standings = [...players].sort((a, b) =>
+    game.elimination
+      ? Number(b.alive) - Number(a.alive) || b.points - a.points
+      : b.points - a.points || b.correct_count - a.correct_count,
   );
+  const isFinalRound =
+    gameType === "royal_rumble"
+      ? alive.length <= 1
+      : Boolean(round && round.round_number >= roundsPerMatch);
 
   const notStarted = Boolean(
     round && room.phase === "round_active" && now < new Date(round.started_at).getTime(),
@@ -191,10 +233,13 @@ export default function RoomClient({ code }: { code: string }) {
               {copied ? "Link copied ✓" : "Copy join link"}
             </button>
           </div>
+          <p>
+            <span className={`pill ${game.elimination ? "red" : "blue"}`}>{game.name}</span>
+          </p>
           <p className="muted">
-            {players.length} player{players.length === 1 ? "" : "s"} in. Minimum 2 to start.
-            Everyone sees the same blurred logo each round and picks from 4 options —
-            wrong pick or no answer eliminates you.
+            {players.length} player{players.length === 1 ? "" : "s"} in. Minimum 2 to start.{" "}
+            {game.howTo}
+            {gameType !== "royal_rumble" && ` ${roundsPerMatch} rounds, highest total wins.`}
           </p>
           {!me ? (
             <button
@@ -228,8 +273,13 @@ export default function RoomClient({ code }: { code: string }) {
       {(room.phase === "round_active" || room.phase === "round_reveal") && round && (
         <section className="card">
           <div className="row" style={{ justifyContent: "space-between" }}>
-            <span className="pill red">Round {round.round_number}</span>
-            <span className="pill dark">{alive.length} alive</span>
+            <span className="pill red">
+              {game.name} · Round {round.round_number}
+              {gameType !== "royal_rumble" ? `/${roundsPerMatch}` : ""}
+            </span>
+            <span className="pill dark">
+              {game.elimination ? `${alive.length} alive` : `${players.length} players`}
+            </span>
             <span className="mono" style={{ fontWeight: 900, fontSize: 22 }}>
               {room.phase === "round_active"
                 ? notStarted
@@ -239,13 +289,30 @@ export default function RoomClient({ code }: { code: string }) {
             </span>
           </div>
 
-          <div className="logo-stage" style={{ marginTop: 14 }}>
-            {/* eslint-disable-next-line @next/next/no-img-element */}
-            <img
-              src={logoUrl(round.logo_slug)}
-              alt="Blurred logo to guess"
-              style={{ filter: `blur(${blurPx}px)` }}
-            />
+          <div
+            className={`logo-stage ${gameType === "royal_rumble" ? "rumble" : ""}`}
+            style={{ marginTop: 14 }}
+          >
+            {round.image_slugs && round.image_slugs.length > 0 ? (
+              <>
+                {round.prompt && <div className="prompt-big">{round.prompt}</div>}
+                <div className="clue-images">
+                  {round.image_slugs.map((slug) => (
+                    // eslint-disable-next-line @next/next/no-img-element
+                    <img key={slug} src={logoUrl(slug)} alt="Clue logo" />
+                  ))}
+                </div>
+              </>
+            ) : round.logo_slug ? (
+              // eslint-disable-next-line @next/next/no-img-element
+              <img
+                src={logoUrl(round.logo_slug)}
+                alt="Blurred logo to guess"
+                style={{ filter: `blur(${blurPx}px)` }}
+              />
+            ) : (
+              <div className="prompt-big">{round.prompt}</div>
+            )}
             <div className="timerbar">
               <div style={{ width: `${(1 - progress) * 100}%` }} />
             </div>
@@ -257,18 +324,22 @@ export default function RoomClient({ code }: { code: string }) {
 
           {room.phase === "round_reveal" && round.correct_answer && (
             <div className="notice" style={{ textAlign: "center" }}>
-              It was <strong>{round.correct_answer}</strong>
+              Answer: <strong>{round.correct_answer}</strong>
               {myAnswer
                 ? myAnswer.is_correct
                   ? ` — you scored +${myAnswer.points} 🎉`
-                  : " — you picked wrong and are eliminated."
-                : me && !me.alive && me.eliminated_round === round.round_number
-                  ? " — no answer, you are eliminated."
-                  : ""}
+                  : game.elimination
+                    ? " — you picked wrong and are eliminated."
+                    : " — wrong pick, 0 points this round. You are still in!"
+                : game.elimination
+                  ? me && !me.alive && me.eliminated_round === round.round_number
+                    ? " — no answer, you are eliminated."
+                    : ""
+                  : " — no answer, 0 points this round. You are still in!"}
             </div>
           )}
 
-          {me && !me.alive && room.phase === "round_active" && (
+          {game.elimination && me && !me.alive && room.phase === "round_active" && (
             <p className="muted" style={{ textAlign: "center" }}>
               You are eliminated — spectating the survivors. Your points still count this month.
             </p>
@@ -288,7 +359,8 @@ export default function RoomClient({ code }: { code: string }) {
                     busy ||
                     notStarted ||
                     room.phase !== "round_active" ||
-                    !me?.alive ||
+                    !me ||
+                    (game.elimination && !me.alive) ||
                     Boolean(myAnswer)
                   }
                   onClick={() => act({ action: "submit_answer", choice: option })}
@@ -315,15 +387,26 @@ export default function RoomClient({ code }: { code: string }) {
                   {players
                     .filter(
                       (p) =>
-                        p.alive || p.eliminated_round === round.round_number,
+                        !game.elimination ||
+                        p.alive ||
+                        p.eliminated_round === round.round_number,
                     )
                     .map((p) => {
                       const a = answers.find((x) => x.user_id === p.user_id);
+                      const result = a?.is_correct
+                        ? game.elimination
+                          ? "✅ Survives"
+                          : "✅ Correct"
+                        : game.elimination
+                          ? "❌ Eliminated"
+                          : a
+                            ? "❌ Wrong · 0 pts"
+                            : "— No answer · 0 pts";
                       return (
                         <tr key={p.user_id}>
                           <td>{p.display_name}</td>
                           <td>{a?.choice ?? "— no answer"}</td>
-                          <td>{a?.is_correct ? "✅ Survives" : "❌ Eliminated"}</td>
+                          <td>{result}</td>
                           <td className="mono">{a?.is_correct ? `+${a.points}` : "0"}</td>
                         </tr>
                       );
@@ -337,7 +420,7 @@ export default function RoomClient({ code }: { code: string }) {
             <div className="row" style={{ marginTop: 16 }}>
               {room.phase === "round_reveal" && (
                 <button className="btn green" disabled={busy} onClick={() => act({ action: "advance_round" })}>
-                  {alive.length <= 1 ? "Crown the winner 👑" : "Next round →"}
+                  {isFinalRound ? "Crown the winner 👑" : "Next round →"}
                 </button>
               )}
               {room.phase === "round_active" && (
@@ -401,16 +484,18 @@ export default function RoomClient({ code }: { code: string }) {
         <h2>Players &amp; standings</h2>
         <div className="players">
           {standings.map((p) => (
-            <div key={p.user_id} className={`player ${p.alive ? "" : "dead"}`}>
+            <div key={p.user_id} className={`player ${game.elimination && !p.alive ? "dead" : ""}`}>
               <span className="name">
                 {p.display_name}
                 {p.user_id === userId ? " (you)" : ""}
               </span>
               <span className="row" style={{ gap: 6 }}>
                 {p.is_host && <span className="pill dark">Host</span>}
-                <span className={`pill ${p.alive ? "green" : "red"}`}>
-                  {p.alive ? "Alive" : "Out"}
-                </span>
+                {game.elimination && (
+                  <span className={`pill ${p.alive ? "green" : "red"}`}>
+                    {p.alive ? "Alive" : "Out"}
+                  </span>
+                )}
               </span>
               <span className="pts mono">
                 {p.points} pts · {p.correct_count} correct

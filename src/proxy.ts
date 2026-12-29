@@ -24,7 +24,7 @@ export async function proxy(request: NextRequest) {
   // round-trip on every protected page load; pages still call getUser().
   const { data: claimsData } = await supabase.auth.getClaims();
   const user = claimsData?.claims ?? null;
-  const protectedPath = ["/dashboard", "/room", "/leaderboard"].some((p) =>
+  const protectedPath = ["/dashboard", "/room", "/leaderboard", "/admin"].some((p) =>
     request.nextUrl.pathname.startsWith(p),
   );
   if (!user && protectedPath) {
@@ -36,5 +36,5 @@ export async function proxy(request: NextRequest) {
 }
 
 export const config = {
-  matcher: ["/dashboard/:path*", "/room/:path*", "/leaderboard/:path*"],
+  matcher: ["/dashboard/:path*", "/room/:path*", "/leaderboard/:path*", "/admin/:path*"],
 };

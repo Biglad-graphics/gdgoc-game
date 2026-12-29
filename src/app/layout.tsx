@@ -3,9 +3,9 @@ import "./globals.css";
 import Nav from "@/components/Nav";
 
 export const metadata: Metadata = {
-  title: "Logo Clash — GDG on Campus FUNAAB",
+  title: "GDGoC Weekly Game — GDG on Campus FUNAAB",
   description:
-    "Weekly multiplayer logo-guessing game for GDG on Campus FUNAAB. Everyone sees the blurred logo, everyone picks, fastest correct answer scores most. Last player standing wins; monthly leaderboard crowns a champion.",
+    "Weekly multiplayer game for GDG on Campus FUNAAB: Logo Clash, Tech Trivia, 3 Images 1 Tech Word and Royal Rumble. Everyone gets the same question, fastest correct answer scores most, monthly leaderboard crowns a champion.",
 };
 
 export default function RootLayout({ children }: { children: React.ReactNode }) {
