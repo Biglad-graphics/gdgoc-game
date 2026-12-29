@@ -182,3 +182,5 @@ of crashing (`npm run build` passes with no `.env.local`).
 - Free tiers: Supabase and Vercel free plans are plenty for a campus chapter.
   Note Supabase free projects pause after long inactivity — open the dashboard
   before game night if it has been idle for weeks.
+
+<!-- weekly games release -->
