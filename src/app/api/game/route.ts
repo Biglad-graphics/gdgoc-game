@@ -73,7 +73,9 @@ async function createRound(admin: Admin, room: Room, roundNumber: number) {
   const options = shuffle([logo.name, ...distractors]);
 
   const duration = roundDurationMs(roundNumber, alive.length);
-  const now = new Date();
+  // 3s "get ready" buffer so every phone can render the round before the
+  // clock starts; without it, sync lag eats into answering time.
+  const startsAt = new Date(Date.now() + 3000);
   const { error } = await admin.from("rounds").insert({
     room_id: room.id,
     match_id: room.match_id,
@@ -83,8 +85,8 @@ async function createRound(admin: Admin, room: Room, roundNumber: number) {
     hint: logo.hint,
     category: logo.category,
     options,
-    started_at: now.toISOString(),
-    ends_at: new Date(now.getTime() + duration).toISOString(),
+    started_at: startsAt.toISOString(),
+    ends_at: new Date(startsAt.getTime() + duration).toISOString(),
     duration_ms: duration,
     status: "active",
   });

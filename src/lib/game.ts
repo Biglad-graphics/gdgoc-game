@@ -2,9 +2,11 @@ export const MAX_ROUNDS = 15;
 export const BASE_POINTS = 500;
 export const MAX_SPEED_BONUS = 500;
 
-/** Round timer: 20s early, tightens as rounds pass, 10s sudden death at final 4. */
+/** Round timer: 20s early, tightens as rounds pass. 10s sudden death only
+ *  once a match is underway (round 5+) and 4 or fewer remain, so small
+ *  lobbies don't start the whole game on a 10s clock. */
 export function roundDurationMs(roundNumber: number, aliveCount: number): number {
-  if (aliveCount <= 4) return 10_000;
+  if (aliveCount <= 4 && roundNumber >= 5) return 10_000;
   const seconds = Math.max(12, 20 - Math.floor((roundNumber - 1) / 2) * 2);
   return seconds * 1000;
 }

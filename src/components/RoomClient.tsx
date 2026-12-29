@@ -45,21 +45,24 @@ export default function RoomClient({ code }: { code: string }) {
       return;
     }
     setRoom(roomData as Room);
-    const { data: playerData } = await supabase
+    const playersPromise = supabase
       .from("room_players")
       .select("*")
       .eq("room_id", roomData.id)
       .order("joined_at", { ascending: true });
-    setPlayers((playerData as RoomPlayer[]) ?? []);
 
     if (roomData.match_id && roomData.current_round > 0) {
-      const { data: roundData } = await supabase
-        .from("rounds")
-        .select(ROUND_COLUMNS)
-        .eq("room_id", roomData.id)
-        .eq("match_id", roomData.match_id)
-        .eq("round_number", roomData.current_round)
-        .single();
+      const [{ data: playerData }, { data: roundData }] = await Promise.all([
+        playersPromise,
+        supabase
+          .from("rounds")
+          .select(ROUND_COLUMNS)
+          .eq("room_id", roomData.id)
+          .eq("match_id", roomData.match_id)
+          .eq("round_number", roomData.current_round)
+          .single(),
+      ]);
+      setPlayers((playerData as RoomPlayer[]) ?? []);
       setRound((roundData as Round) ?? null);
       if (roundData) {
         const { data: answerData } = await supabase
@@ -71,6 +74,8 @@ export default function RoomClient({ code }: { code: string }) {
         setAnswers([]);
       }
     } else {
+      const { data: playerData } = await playersPromise;
+      setPlayers((playerData as RoomPlayer[]) ?? []);
       setRound(null);
       setAnswers([]);
     }
@@ -154,6 +159,9 @@ export default function RoomClient({ code }: { code: string }) {
     (a, b) => Number(b.alive) - Number(a.alive) || b.points - a.points,
   );
 
+  const notStarted = Boolean(
+    round && room.phase === "round_active" && now < new Date(round.started_at).getTime(),
+  );
   const elapsed = round ? now - new Date(round.started_at).getTime() : 0;
   const progress = round ? Math.min(1, Math.max(0, elapsed / round.duration_ms)) : 0;
   const secondsLeft = round
@@ -223,7 +231,11 @@ export default function RoomClient({ code }: { code: string }) {
             <span className="pill red">Round {round.round_number}</span>
             <span className="pill dark">{alive.length} alive</span>
             <span className="mono" style={{ fontWeight: 900, fontSize: 22 }}>
-              {room.phase === "round_active" ? `${secondsLeft}s` : "Reveal"}
+              {room.phase === "round_active"
+                ? notStarted
+                  ? "Get ready…"
+                  : `${secondsLeft}s`
+                : "Reveal"}
             </span>
           </div>
 
@@ -274,6 +286,7 @@ export default function RoomClient({ code }: { code: string }) {
                   className={cls}
                   disabled={
                     busy ||
+                    notStarted ||
                     room.phase !== "round_active" ||
                     !me?.alive ||
                     Boolean(myAnswer)
