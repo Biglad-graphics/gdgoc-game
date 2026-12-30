@@ -127,11 +127,11 @@ export function preloadLogos() {
   const slugs = LOGOS.map((l) => l.slug);
   let i = 0;
   const batch = () => {
-    for (let n = 0; n < 8 && i < slugs.length; n++, i++) {
+    for (let n = 0; n < 16 && i < slugs.length; n++, i++) {
       const img = new Image();
       img.src = logoUrl(slugs[i]);
     }
-    if (i < slugs.length) setTimeout(batch, 250);
+    if (i < slugs.length) setTimeout(batch, 150);
   };
   batch();
 }

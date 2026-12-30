@@ -220,7 +220,7 @@ export default function RoomClient({ code }: { code: string }) {
   const me = players.find((p) => p.user_id === userId);
   const isHost = room.host_id === userId;
   const alive = players.filter((p) => p.alive);
-  const myAnswer = answers.find((a) => a.user_id === userId);
+  const myAnswer = answers.find((a) => a.user_id === userId && a.round_id === round?.id);
   const gameType: GameType = isGameType(room.game_type)
     ? room.game_type
     : isGameType(round?.game_type)
