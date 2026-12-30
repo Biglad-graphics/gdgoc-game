@@ -63,6 +63,23 @@ export async function POST(req: Request) {
   const { user, admin } = gate;
 
   const body = await req.json().catch(() => ({}));
+
+  // Clear leaderboard data (admin only, explicit confirm required).
+  if (body.action === "clear_leaderboard") {
+    if (body.confirm !== "CLEAR") {
+      return NextResponse.json({ error: "Confirmation required." }, { status: 400 });
+    }
+    const scope = body.scope === "all" ? "all" : "month";
+    const monthKey = monthKeyLagos();
+    const query =
+      scope === "all"
+        ? admin.from("results").delete({ count: "exact" }).neq("id", "00000000-0000-0000-0000-000000000000")
+        : admin.from("results").delete({ count: "exact" }).eq("month_key", monthKey);
+    const { error, count } = await query.select("id");
+    if (error) return NextResponse.json({ error: error.message }, { status: 500 });
+    return NextResponse.json({ ok: true, scope, monthKey, deleted: count ?? 0 });
+  }
+
   const currentGame = body.currentGame;
   const roundsPerMatch = Number(body.roundsPerMatch);
   if (!isGameType(currentGame)) {

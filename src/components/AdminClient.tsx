@@ -19,6 +19,8 @@ export default function AdminClient() {
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [saved, setSaved] = useState<string | null>(null);
+  const [clearArmed, setClearArmed] = useState<"month" | "all" | null>(null);
+  const [clearing, setClearing] = useState(false);
 
   useEffect(() => {
     fetch("/api/admin")
@@ -53,6 +55,38 @@ export default function AdminClient() {
       setError(e instanceof Error ? e.message : "Could not save settings.");
     } finally {
       setBusy(false);
+    }
+  }
+
+  async function clearLeaderboard(scope: "month" | "all") {
+    if (clearArmed !== scope) {
+      setClearArmed(scope);
+      return;
+    }
+    setClearing(true);
+    setError(null);
+    setSaved(null);
+    try {
+      const res = await fetch("/api/admin", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ action: "clear_leaderboard", scope, confirm: "CLEAR" }),
+      });
+      const data = await res.json().catch(() => ({}));
+      if (!res.ok) throw new Error(data.error ?? "Could not clear leaderboard.");
+      setSaved(
+        scope === "all"
+          ? `Leaderboard cleared. Deleted ${data.deleted} result(s) across all months.`
+          : `Leaderboard cleared for ${data.monthKey}. Deleted ${data.deleted} result(s).`,
+      );
+      setStats((prev) =>
+        prev ? { ...prev, resultsThisMonth: 0, playersThisMonth: 0, matchesThisMonth: 0 } : prev,
+      );
+      setClearArmed(null);
+    } catch (e) {
+      setError(e instanceof Error ? e.message : "Could not clear leaderboard.");
+    } finally {
+      setClearing(false);
     }
   }
 
@@ -147,6 +181,44 @@ export default function AdminClient() {
           </p>
         </section>
       )}
+
+      <section className="card">
+        <span className="pill red">Danger zone</span>
+        <h2 style={{ marginTop: 10 }}>Clear leaderboard data</h2>
+        <p className="muted">
+          Deletes saved match results (for example test matches). Player accounts and rooms
+          are not touched. This cannot be undone — tap a button twice to confirm.
+        </p>
+        <div className="row">
+          <button
+            className="btn red"
+            disabled={clearing}
+            onClick={() => clearLeaderboard("month")}
+          >
+            {clearing
+              ? "Clearing…"
+              : clearArmed === "month"
+                ? "Tap again to clear this month"
+                : "Clear this month"}
+          </button>
+          <button
+            className="btn red"
+            disabled={clearing}
+            onClick={() => clearLeaderboard("all")}
+          >
+            {clearing
+              ? "Clearing…"
+              : clearArmed === "all"
+                ? "Tap again to clear ALL months"
+                : "Clear all months"}
+          </button>
+          {clearArmed && !clearing && (
+            <button className="btn" onClick={() => setClearArmed(null)}>
+              Cancel
+            </button>
+          )}
+        </div>
+      </section>
     </>
   );
 }
