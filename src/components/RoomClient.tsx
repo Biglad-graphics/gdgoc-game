@@ -42,8 +42,11 @@ export default function RoomClient({ code }: { code: string }) {
   const [copied, setCopied] = useState(false);
   const [roundsPerMatch, setRoundsPerMatch] = useState(10);
   const finalizeSentFor = useRef<string | null>(null);
+  const loadSeq = useRef(0);
+  const [pendingChoice, setPendingChoice] = useState<string | null>(null);
 
   const load = useCallback(async () => {
+    const seq = ++loadSeq.current;
     const supabase = createClient();
     if (!supabase) return;
     const { data: roomData } = await supabase
@@ -51,6 +54,7 @@ export default function RoomClient({ code }: { code: string }) {
       .select("*")
       .eq("code", code)
       .single();
+    if (seq !== loadSeq.current) return; // a newer load superseded this one
     if (!roomData) {
       setError("Room not found. Check the code with your host.");
       return;
@@ -92,6 +96,7 @@ export default function RoomClient({ code }: { code: string }) {
         // Pre-migration schema: retry without the new columns.
         roundData = (await roundQuery(ROUND_COLUMNS_LEGACY)).data as typeof roundData;
       }
+      if (seq !== loadSeq.current) return;
       setPlayers((playerData as RoomPlayer[]) ?? []);
       setRound((roundData as Round) ?? null);
       if (roundData) {
@@ -135,7 +140,7 @@ export default function RoomClient({ code }: { code: string }) {
           .on("postgres_changes", { event: "*", schema: "public", table: "answers", filter: `room_id=eq.${data.id}` }, load)
           .subscribe();
       });
-    const poll = setInterval(load, 3000);
+    const poll = setInterval(load, 5000);
     return () => {
       clearInterval(poll);
       if (channel) supabase.removeChannel(channel);
@@ -157,7 +162,7 @@ export default function RoomClient({ code }: { code: string }) {
 
   useEffect(() => {
     if (!room || room.phase !== "round_active" || !round) return;
-    if (now >= new Date(round.ends_at).getTime() && finalizeSentFor.current !== round.id) {
+    if (now >= new Date(round.ends_at).getTime() + 4500 && finalizeSentFor.current !== round.id) {
       finalizeSentFor.current = round.id;
       gameAction({ action: "finalize_round", roomId: room.id }).then(load).catch(() => {});
     }
@@ -356,7 +361,7 @@ export default function RoomClient({ code }: { code: string }) {
               let cls = "btn option";
               if (room.phase === "round_reveal" && option === round.correct_answer) cls += " correct";
               else if (myAnswer?.choice === option && room.phase === "round_reveal") cls += " wrong";
-              else if (myAnswer?.choice === option) cls += " picked";
+              else if (myAnswer?.choice === option || pendingChoice === option) cls += " picked";
               return (
                 <button
                   key={option}
@@ -367,18 +372,24 @@ export default function RoomClient({ code }: { code: string }) {
                     room.phase !== "round_active" ||
                     !me ||
                     (game.elimination && !me.alive) ||
-                    Boolean(myAnswer)
+                    Boolean(myAnswer) ||
+                    Boolean(pendingChoice)
                   }
-                  onClick={() => act({ action: "submit_answer", choice: option })}
+                  onClick={() => {
+                    setPendingChoice(option);
+                    act({ action: "submit_answer", choice: option }).finally(() =>
+                      setPendingChoice(null),
+                    );
+                  }}
                 >
                   {option}
                 </button>
               );
             })}
           </div>
-          {myAnswer && room.phase === "round_active" && (
+          {(myAnswer || pendingChoice) && room.phase === "round_active" && (
             <p className="muted" style={{ textAlign: "center" }}>
-              Answer locked in. Waiting for everyone else / the timer…
+              {pendingChoice && !myAnswer ? "Locking in your answer…" : "Answer locked in. Waiting for everyone else / the timer…"}
             </p>
           )}
 

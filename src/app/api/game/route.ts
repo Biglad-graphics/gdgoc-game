@@ -456,7 +456,7 @@ export async function POST(req: Request) {
         }
         const now = Date.now();
         const endsAt = new Date(round.ends_at).getTime();
-        if (now > endsAt + 1500) {
+        if (now > endsAt + 5000) {
           await finalizeRound(admin, room);
           return NextResponse.json({ error: "Time is up." }, { status: 409 });
         }
@@ -464,7 +464,7 @@ export async function POST(req: Request) {
         if (!(round.options as string[]).includes(choice)) {
           return NextResponse.json({ error: "Invalid choice." }, { status: 400 });
         }
-        const responseMs = Math.max(0, now - new Date(round.started_at).getTime());
+        const responseMs = Math.min(round.duration_ms, Math.max(0, now - new Date(round.started_at).getTime()));
         const isCorrect = choice === round.answer_name;
         const { error } = await admin.from("answers").insert({
           round_id: round.id,
@@ -505,7 +505,9 @@ export async function POST(req: Request) {
           .eq("round_number", room.current_round)
           .single();
         if (!round) return NextResponse.json({ ok: true });
-        if (Date.now() < new Date(round.ends_at).getTime() && !isHost) {
+        // 4s grace after the clock so answers tapped in time on slow
+        // connections still land before reveal (host included).
+        if (Date.now() < new Date(round.ends_at).getTime() + 4000) {
           return NextResponse.json({ error: "Round is still running." }, { status: 409 });
         }
         await finalizeRound(admin, room);
