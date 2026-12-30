@@ -43,9 +43,13 @@ export default function RoomClient({ code }: { code: string }) {
   const [roundsPerMatch, setRoundsPerMatch] = useState(10);
   const finalizeSentFor = useRef<string | null>(null);
   const loadSeq = useRef(0);
+  const loadInFlight = useRef(false);
+  const loadQueued = useRef(false);
+  const settingsLoaded = useRef(false);
+  const userIdRef = useRef<string | null>(null);
   const [pendingChoice, setPendingChoice] = useState<string | null>(null);
 
-  const load = useCallback(async () => {
+  const doLoad = useCallback(async () => {
     const seq = ++loadSeq.current;
     const supabase = createClient();
     if (!supabase) return;
@@ -68,7 +72,9 @@ export default function RoomClient({ code }: { code: string }) {
 
     // Rounds-per-match (for the final-round button label). Falls back to 10
     // if game_settings does not exist yet (migration not run).
-    supabase
+    if (!settingsLoaded.current) {
+      settingsLoaded.current = true;
+      supabase
       .from("game_settings")
       .select("rounds_per_match")
       .eq("id", 1)
@@ -76,6 +82,7 @@ export default function RoomClient({ code }: { code: string }) {
       .then(({ data }) => {
         if (data?.rounds_per_match) setRoundsPerMatch(data.rounds_per_match);
       });
+    }
 
     if (roomData.match_id && roomData.current_round > 0) {
       const roundQuery = (columns: string) =>
@@ -100,10 +107,15 @@ export default function RoomClient({ code }: { code: string }) {
       setPlayers((playerData as RoomPlayer[]) ?? []);
       setRound((roundData as Round) ?? null);
       if (roundData) {
-        const { data: answerData } = await supabase
-          .from("answers")
-          .select("*")
-          .eq("round_id", roundData.id);
+        // Full answer list only matters at reveal. During the round, fetch
+        // just my own answer (keeps the locked-in state after a reload)
+        // instead of every player's row on every sync.
+        let query = supabase.from("answers").select("*").eq("round_id", roundData.id);
+        if (roomData.phase === "round_active" && userIdRef.current) {
+          query = query.eq("user_id", userIdRef.current);
+        }
+        const { data: answerData } = await query;
+        if (seq !== loadSeq.current) return;
         setAnswers((answerData as Answer[]) ?? []);
       } else {
         setAnswers([]);
@@ -116,10 +128,43 @@ export default function RoomClient({ code }: { code: string }) {
     }
   }, [code]);
 
+  // Coalesce sync storms: if a load is already running, queue at most one
+  // rerun instead of stacking dozens of identical query batches when many
+  // players answer at once.
+  const load = useCallback(async () => {
+    if (loadInFlight.current) {
+      loadQueued.current = true;
+      return;
+    }
+    loadInFlight.current = true;
+    try {
+      await doLoad();
+    } finally {
+      loadInFlight.current = false;
+      if (loadQueued.current) {
+        loadQueued.current = false;
+        void load();
+      }
+    }
+  }, [doLoad]);
+
+  // Debounced load for realtime events (answers arriving in a burst).
+  const debounceTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const scheduleLoad = useCallback(() => {
+    if (debounceTimer.current) return;
+    debounceTimer.current = setTimeout(() => {
+      debounceTimer.current = null;
+      void load();
+    }, 400);
+  }, [load]);
+
   useEffect(() => {
     const supabase = createClient();
     if (!supabase) return;
-    supabase.auth.getUser().then(({ data }) => setUserId(data.user?.id ?? null));
+    supabase.auth.getUser().then(({ data }) => {
+      userIdRef.current = data.user?.id ?? null;
+      setUserId(userIdRef.current);
+    });
     preloadLogos();
     load();
 
@@ -135,18 +180,18 @@ export default function RoomClient({ code }: { code: string }) {
         if (!data) return;
         channel = supabase
           .channel(`room-${data.id}`)
-          .on("postgres_changes", { event: "*", schema: "public", table: "rooms", filter: `id=eq.${data.id}` }, load)
-          .on("postgres_changes", { event: "*", schema: "public", table: "room_players", filter: `room_id=eq.${data.id}` }, load)
-          .on("postgres_changes", { event: "*", schema: "public", table: "rounds", filter: `room_id=eq.${data.id}` }, load)
-          .on("postgres_changes", { event: "*", schema: "public", table: "answers", filter: `room_id=eq.${data.id}` }, load)
+          .on("postgres_changes", { event: "*", schema: "public", table: "rooms", filter: `id=eq.${data.id}` }, scheduleLoad)
+          .on("postgres_changes", { event: "*", schema: "public", table: "room_players", filter: `room_id=eq.${data.id}` }, scheduleLoad)
+          .on("postgres_changes", { event: "*", schema: "public", table: "rounds", filter: `room_id=eq.${data.id}` }, scheduleLoad)
+          .on("postgres_changes", { event: "*", schema: "public", table: "answers", filter: `room_id=eq.${data.id}` }, scheduleLoad)
           .subscribe();
       });
-    const poll = setInterval(load, 5000);
+    const poll = setInterval(load, 15000);
     return () => {
       clearInterval(poll);
       if (channel) supabase.removeChannel(channel);
     };
-  }, [code, load]);
+  }, [code, load, scheduleLoad]);
 
   // Clear stale error banners when the game moves to a new phase/round.
   const phaseKey = room ? `${room.phase}-${room.current_round}` : "";
@@ -157,7 +202,7 @@ export default function RoomClient({ code }: { code: string }) {
   // Timer tick + auto-reveal when time expires (server verifies the clock).
   useEffect(() => {
     if (!room || room.phase !== "round_active" || !round) return;
-    const tick = setInterval(() => setNow(Date.now()), 100);
+    const tick = setInterval(() => setNow(Date.now()), 200);
     return () => clearInterval(tick);
   }, [room, round]);
 

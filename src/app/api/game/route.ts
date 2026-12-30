@@ -229,12 +229,14 @@ async function finalizeRound(admin: Admin, room: Room) {
   const byUser = new Map((answers ?? []).map((a: { user_id: string }) => [a.user_id, a]));
 
   const elimination = GAME_INFO[roomGameType(room)].elimination;
+  const updates: PromiseLike<unknown>[] = [];
   for (const p of players.filter((x) => x.alive)) {
     const a = byUser.get(p.user_id) as
       | { is_correct: boolean; points: number; response_ms: number }
       | undefined;
     if (a?.is_correct) {
-      await admin
+      updates.push(
+        admin
         .from("room_players")
         .update({
           points: p.points + a.points,
@@ -243,17 +245,21 @@ async function finalizeRound(admin: Admin, room: Room) {
             p.fastest_ms === null ? a.response_ms : Math.min(p.fastest_ms, a.response_ms),
         })
         .eq("room_id", room.id)
-        .eq("user_id", p.user_id);
+        .eq("user_id", p.user_id),
+      );
     } else if (elimination) {
       // Royal Rumble: wrong choice or no answer before the timer eliminates.
-      await admin
-        .from("room_players")
-        .update({ alive: false, eliminated_round: room.current_round })
-        .eq("room_id", room.id)
-        .eq("user_id", p.user_id);
+      updates.push(
+        admin
+          .from("room_players")
+          .update({ alive: false, eliminated_round: room.current_round })
+          .eq("room_id", room.id)
+          .eq("user_id", p.user_id),
+      );
     }
     // Normal games: wrong/no answer = 0 points this round, nobody is out.
   }
+  await Promise.all(updates);
   await admin.from("rooms").update({ phase: "round_reveal" }).eq("id", room.id);
 }
 
@@ -330,9 +336,21 @@ async function finishMatch(admin: Admin, room: Room) {
 export async function POST(req: Request) {
   const supabase = await createClient();
   if (!supabase) return NextResponse.json({ error: "Supabase is not configured yet." }, { status: 503 });
-  const {
-    data: { user },
-  } = await supabase.auth.getUser();
+  // Local JWT verification (cached JWKS) instead of an auth-server
+  // round-trip on every game action; falls back to getUser if needed.
+  const { data: claimsData } = await supabase.auth.getClaims();
+  let user: { id: string; email?: string } | null = claimsData?.claims
+    ? {
+        id: claimsData.claims.sub as string,
+        email: claimsData.claims.email as string | undefined,
+      }
+    : null;
+  if (!user?.id) {
+    const {
+      data: { user: fetched },
+    } = await supabase.auth.getUser();
+    user = fetched ? { id: fetched.id, email: fetched.email } : null;
+  }
   if (!user) return NextResponse.json({ error: "You must be logged in." }, { status: 401 });
 
   const admin = createAdminClient();
@@ -407,9 +425,12 @@ export async function POST(req: Request) {
     }
 
     // All remaining actions need a room the caller belongs to.
-    const room = await getRoom(admin, String(body.roomId ?? ""));
+    const roomId = String(body.roomId ?? "");
+    const [room, players] = await Promise.all([
+      getRoom(admin, roomId),
+      getPlayers(admin, roomId),
+    ]);
     if (!room) return NextResponse.json({ error: "Room not found." }, { status: 404 });
-    const players = await getPlayers(admin, room.id);
     const me = players.find((p) => p.user_id === user.id);
     if (!me) return NextResponse.json({ error: "You are not in this room." }, { status: 403 });
     const isHost = room.host_id === user.id;
