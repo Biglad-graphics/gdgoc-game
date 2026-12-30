@@ -4,7 +4,7 @@ import { useState } from "react";
 import Link from "next/link";
 import { createClient } from "@/lib/supabase/client";
 
-export default function AuthForm({ mode }: { mode: "login" | "signup" }) {
+export default function AuthForm({ mode }: { mode: "login" | "signup" | "forgot" | "reset" }) {
   const [displayName, setDisplayName] = useState("");
   const [email, setEmail] = useState("");
   const [password, setPassword] = useState("");
@@ -23,6 +23,26 @@ export default function AuthForm({ mode }: { mode: "login" | "signup" }) {
     }
     setBusy(true);
     try {
+      if (mode === "forgot") {
+        const { error } = await supabase.auth.resetPasswordForEmail(email, {
+          redirectTo: `${window.location.origin}/reset-password`,
+        });
+        if (error) throw error;
+        setInfo("Reset link sent. Check your email (and spam folder), then tap the link to set a new password.");
+        return;
+      }
+      if (mode === "reset") {
+        const { data: sessionData } = await supabase.auth.getSession();
+        if (!sessionData.session) {
+          setError("This reset link has expired or was already used. Request a new one from the forgot-password page.");
+          return;
+        }
+        const { error } = await supabase.auth.updateUser({ password });
+        if (error) throw error;
+        setInfo("Password updated. Taking you to the game…");
+        window.location.assign("/dashboard");
+        return;
+      }
       if (mode === "signup") {
         const { data, error } = await supabase.auth.signUp({
           email,
@@ -63,10 +83,21 @@ export default function AuthForm({ mode }: { mode: "login" | "signup" }) {
 
   return (
     <section className="card" style={{ maxWidth: 480, margin: "18px auto" }}>
-      <span className={`pill ${mode === "signup" ? "green" : "blue"}`}>
-        {mode === "signup" ? "Join the game" : "Welcome back"}
+      <span className={`pill ${mode === "signup" ? "green" : mode === "login" ? "blue" : "yellow"}`}>
+        {mode === "signup" ? "Join the game" : mode === "login" ? "Welcome back" : "Password help"}
       </span>
-      <h2 style={{ marginTop: 12 }}>{mode === "signup" ? "Create your account" : "Log in"}</h2>
+      <h2 style={{ marginTop: 12 }}>
+        {mode === "signup"
+          ? "Create your account"
+          : mode === "login"
+            ? "Log in"
+            : mode === "forgot"
+              ? "Forgot your password?"
+              : "Set a new password"}
+      </h2>
+      {mode === "forgot" && (
+        <p className="muted">Enter your account email and we will send you a reset link.</p>
+      )}
       <form onSubmit={onSubmit}>
         {mode === "signup" && (
           <>
@@ -82,6 +113,7 @@ export default function AuthForm({ mode }: { mode: "login" | "signup" }) {
             />
           </>
         )}
+        {mode !== "reset" && (<>
         <label htmlFor="email">Email</label>
         <input
           id="email"
@@ -91,7 +123,9 @@ export default function AuthForm({ mode }: { mode: "login" | "signup" }) {
           onChange={(e) => setEmail(e.target.value)}
           placeholder="you@example.com"
         />
-        <label htmlFor="password">Password</label>
+        </>)}
+        {mode !== "forgot" && (<>
+        <label htmlFor="password">{mode === "reset" ? "New password" : "Password"}</label>
         <input
           id="password"
           type="password"
@@ -101,17 +135,32 @@ export default function AuthForm({ mode }: { mode: "login" | "signup" }) {
           onChange={(e) => setPassword(e.target.value)}
           placeholder="At least 6 characters"
         />
+        </>)}
         {error && <div className="error">{error}</div>}
         {info && <div className="notice">{info}</div>}
         <button className="btn blue" type="submit" disabled={busy} style={{ width: "100%" }}>
-          {busy ? "Please wait…" : mode === "signup" ? "Sign up & play" : "Log in & play"}
+          {busy
+            ? "Please wait…"
+            : mode === "signup"
+              ? "Sign up & play"
+              : mode === "login"
+                ? "Log in & play"
+                : mode === "forgot"
+                  ? "Send reset link"
+                  : "Save new password"}
         </button>
       </form>
       <p className="muted" style={{ marginTop: 16 }}>
         {mode === "signup" ? (
           <>Already have an account? <Link href="/login">Log in</Link></>
+        ) : mode === "login" ? (
+          <>
+            New here? <Link href="/signup">Create an account</Link>
+            {" · "}
+            <Link href="/forgot-password">Forgot password?</Link>
+          </>
         ) : (
-          <>New here? <Link href="/signup">Create an account</Link></>
+          <>Remembered it? <Link href="/login">Log in</Link></>
         )}
       </p>
     </section>
