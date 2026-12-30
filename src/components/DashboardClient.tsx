@@ -1,6 +1,7 @@
 "use client";
 
-import { useState } from "react";
+import { useEffect, useState } from "react";
+import { preloadLogos } from "@/lib/logos";
 import { useRouter } from "next/navigation";
 
 async function gameAction(body: Record<string, unknown>) {
@@ -14,11 +15,15 @@ async function gameAction(body: Record<string, unknown>) {
   return data;
 }
 
-export default function DashboardClient({ displayName }: { displayName: string }) {
+export default function DashboardClient({ displayName, isAdmin }: { displayName: string; isAdmin: boolean }) {
   const router = useRouter();
   const [code, setCode] = useState("");
   const [error, setError] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
+
+  useEffect(() => {
+    preloadLogos();
+  }, []);
 
   async function create() {
     setBusy(true);
@@ -51,16 +56,18 @@ export default function DashboardClient({ displayName }: { displayName: string }
         <span className="pill yellow">Player</span>
         <h2 style={{ marginTop: 10 }}>Ready, {displayName}?</h2>
         <p className="muted">
-          Host a room and share the code, or join a room your host created. New rooms play
-          this week's game. Everyone gets the same question, everyone picks, fastest
-          correct answer scores most.
+          {isAdmin
+            ? "Create the game lobby and share the code. New rooms play this week's game. Everyone gets the same question, everyone picks, fastest correct answer scores most."
+            : "Join the game lobby with the code your host shares. Everyone gets the same question, everyone picks, fastest correct answer scores most."}
         </p>
         {error && <div className="error">{error}</div>}
-        <div className="row">
-          <button className="btn green" onClick={create} disabled={busy}>
-            Create room (host)
-          </button>
-        </div>
+        {isAdmin && (
+          <div className="row">
+            <button className="btn green" onClick={create} disabled={busy}>
+              Create room (host)
+            </button>
+          </div>
+        )}
         <form onSubmit={join} style={{ marginTop: 22 }}>
           <label htmlFor="code">Join with room code</label>
           <input

@@ -4,6 +4,7 @@ import { createAdminClient } from "@/lib/supabase/admin";
 import { LOGOS } from "@/lib/logos";
 import { THREE_IMAGES_PUZZLES, TRIVIA_QUESTIONS } from "@/lib/questions";
 import { getGameSettings } from "@/lib/settings";
+import { isAdminEmail } from "@/lib/admin";
 import {
   GAME_INFO,
   MAX_ROUNDS,
@@ -347,6 +348,13 @@ export async function POST(req: Request) {
 
   try {
     if (action === "create_room") {
+      // Only the admin (Biglad) creates game lobbies; everyone else joins.
+      if (!isAdminEmail(user.email)) {
+        return NextResponse.json(
+          { error: "Only the admin can create a game lobby. Join with the code your host shares." },
+          { status: 403 },
+        );
+      }
       const name = await displayName(admin, user.id, user.email?.split("@")[0] ?? "Player");
       // Stamp the admin's current game onto the room; later setting changes
       // never affect rooms already created.
@@ -515,7 +523,23 @@ export async function POST(req: Request) {
       }
 
       case "advance_round": {
-        if (!isHost) return hostOnly();
+        // Host can advance anytime; any player can auto-advance once the
+        // reveal has had time to show, so rounds continue hands-free even
+        // if the host's phone is locked. The client waits ~7s after first
+        // seeing the reveal before calling this.
+        if (!isHost) {
+          const { data: revRound } = await admin
+            .from("rounds")
+            .select("ends_at, status")
+            .eq("room_id", room.id)
+            .eq("match_id", room.match_id)
+            .eq("round_number", room.current_round)
+            .single();
+          const revealShownLongEnough =
+            revRound?.status === "revealed" &&
+            Date.now() > new Date(revRound.ends_at).getTime() + 9000;
+          if (!revealShownLongEnough) return hostOnly();
+        }
         if (room.phase !== "round_reveal") {
           return NextResponse.json({ error: "Nothing to advance yet." }, { status: 409 });
         }

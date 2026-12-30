@@ -117,3 +117,21 @@ export const LOGOS: Logo[] = [
   { slug: "arduino", name: "Arduino", aliases: [], hint: "Open-source microcontroller platform", category: "Hardware", difficulty: 2 },
 ];
 export const logoUrl = (slug: string) => `https://cdn.simpleicons.org/${slug}`;
+
+/** Warm the browser cache with every logo so round images render instantly.
+ *  Staggered in small batches so it never competes with gameplay traffic. */
+let preloadStarted = false;
+export function preloadLogos() {
+  if (preloadStarted || typeof window === "undefined") return;
+  preloadStarted = true;
+  const slugs = LOGOS.map((l) => l.slug);
+  let i = 0;
+  const batch = () => {
+    for (let n = 0; n < 8 && i < slugs.length; n++, i++) {
+      const img = new Image();
+      img.src = logoUrl(slugs[i]);
+    }
+    if (i < slugs.length) setTimeout(batch, 250);
+  };
+  batch();
+}

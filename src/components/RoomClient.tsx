@@ -3,7 +3,7 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import Link from "next/link";
 import { createClient } from "@/lib/supabase/client";
-import { logoUrl } from "@/lib/logos";
+import { logoUrl, preloadLogos } from "@/lib/logos";
 import {
   GAME_INFO,
   isGameType,
@@ -120,6 +120,7 @@ export default function RoomClient({ code }: { code: string }) {
     const supabase = createClient();
     if (!supabase) return;
     supabase.auth.getUser().then(({ data }) => setUserId(data.user?.id ?? null));
+    preloadLogos();
     load();
 
     // Live sync via Supabase Realtime (postgres_changes). A slow poll runs as
@@ -167,6 +168,30 @@ export default function RoomClient({ code }: { code: string }) {
       gameAction({ action: "finalize_round", roomId: room.id }).then(load).catch(() => {});
     }
   }, [now, room, round, load]);
+
+  // Rounds continue hands-free: 7s after the reveal appears, advance
+  // automatically (host or any player; server verifies reveal timing).
+  const autoAdvancedFor = useRef<string | null>(null);
+  useEffect(() => {
+    if (!room || room.phase !== "round_reveal" || !round) return;
+    const key = `${room.id}-${round.round_number}`;
+    if (autoAdvancedFor.current === key) return;
+    let tries = 0;
+    const attempt = () => {
+      tries++;
+      gameAction({ action: "advance_round", roomId: room.id })
+        .then(() => {
+          autoAdvancedFor.current = key;
+          load();
+        })
+        .catch(() => {
+          // Server may still be in the reveal grace window; retry.
+          if (tries < 6) timer = setTimeout(attempt, 5000);
+        });
+    };
+    let timer = setTimeout(attempt, 7000);
+    return () => clearTimeout(timer);
+  }, [room, round, load]);
 
   async function act(body: Record<string, unknown>) {
     if (!room) return;
@@ -451,7 +476,7 @@ export default function RoomClient({ code }: { code: string }) {
             </div>
           )}
           {!isHost && room.phase === "round_reveal" && (
-            <p className="muted">Waiting for the host to continue…</p>
+            <p className="muted">Next round starting automatically…</p>
           )}
         </section>
       )}

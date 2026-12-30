@@ -60,7 +60,7 @@ export default async function DashboardPage() {
           </Link>
         )}
       </section>
-      <DashboardClient displayName={displayName} />
+      <DashboardClient displayName={displayName} isAdmin={isAdminEmail(user.email)} />
       <section className="card">
         <h2>Your {monthLabel(monthKey)}</h2>
         <div className="row">
